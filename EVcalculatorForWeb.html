@@ -1,0 +1,517 @@
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Poisson Match EV (Chrome)</title>
+    <style>
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; max-width: 980px; }
+      .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin: 14px 0; }
+      .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+      label { display:block; font-size: 13px; margin-bottom: 6px; color:#222; }
+      input { width: 220px; padding: 8px 10px; font-size: 14px; border: 1px solid #bbb; border-radius: 8px; }
+      button { padding: 10px 14px; font-size: 14px; cursor: pointer; border: 1px solid #111; border-radius: 10px; background: #111; color: #fff; }
+      button:disabled { opacity: 0.6; cursor: not-allowed; }
+      .muted { color: #666; font-size: 13px; }
+      pre { white-space: pre-wrap; background: #0b0b0b; color: #f2f2f2; padding: 14px; border-radius: 12px; overflow:auto; }
+      .team-label { font-weight: 600; margin: 10px 0 6px; }
+      .section-title { font-weight: 700; margin: 14px 0 8px; }
+      .checkbox-line { display:flex; align-items:center; gap:10px; margin-top:8px; }
+
+      /* Home (green) / Away (red) expected value inputs */
+      .home-ev { border-color: #0a7a0a; }
+      .away-ev { border-color: #b00020; }
+      .home-ev:focus { outline: 2px solid #0a7a0a33; }
+      .away-ev:focus { outline: 2px solid #b0002033; }
+    </style>
+  </head>
+  <body>
+    <h1>Poisson Match Probabilities + EV (Chrome)</h1>
+    <p class="muted">
+      Runs locally in your browser using Pyodide (Python compiled to WebAssembly).
+      Start a local server and open http://localhost:8000 in Chrome.
+    </p>
+
+    <div class="card">
+      <h2>Inputs</h2>
+
+      <div class="team-label">Home</div>
+      <div class="row">
+        <div>
+          <label>Home xG</label>
+          <input id="home_xG" class="home-ev" type="number" step="0.01" value="1.49" />
+        </div>
+        <div>
+          <label>Home xGA</label>
+          <input id="home_xGA" class="home-ev" type="number" step="0.01" value="1.01" />
+        </div>
+      </div>
+
+      <div class="team-label">Away</div>
+      <div class="row">
+        <div>
+          <label>Away xG</label>
+          <input id="away_xG" class="away-ev" type="number" step="0.01" value="1.34" />
+        </div>
+        <div>
+          <label>Away xGA</label>
+          <input id="away_xGA" class="away-ev" type="number" step="0.01" value="1.60" />
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px;">
+        <div>
+          <label>Max goals (0..N-1)</label>
+          <input id="max_goals" type="number" step="1" min="5" max="200" value="100" />
+          <div class="muted">Default is 100. It resets to 100 after each run.</div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;">
+        <label class="checkbox-line">
+          <input id="has_odds" type="checkbox" checked />
+          I have bookmaker odds
+        </label>
+      </div>
+
+      <div id="odds_box" class="row" style="margin-top:10px;">
+        <div>
+          <label>Home win odds (1)</label>
+          <input id="home_odds" type="number" step="0.01" value="1.50" />
+        </div>
+        <div>
+          <label>Draw odds (X)</label>
+          <input id="draw_odds" type="number" step="0.01" value="3.02" />
+        </div>
+        <div>
+          <label>Away win odds (2)</label>
+          <input id="away_odds" type="number" step="0.01" value="2.56" />
+        </div>
+      </div>
+
+      <div class="section-title">Extra calculations</div>
+
+      <label class="checkbox-line">
+        <input id="opt_double_chance" type="checkbox" />
+        Double chance (1X, 12, X2)
+      </label>
+
+      <div id="double_chance_odds_box" class="row" style="margin-top:10px; display:none;">
+        <div>
+          <label>Double chance odds (1X)</label>
+          <input id="odds_1x" type="number" step="0.01" value="" />
+        </div>
+        <div>
+          <label>Double chance odds (12)</label>
+          <input id="odds_12" type="number" step="0.01" value="" />
+        </div>
+        <div>
+          <label>Double chance odds (X2)</label>
+          <input id="odds_x2" type="number" step="0.01" value="" />
+        </div>
+        <div class="muted" style="max-width: 900px;">
+          Odds are optional. If left empty, the calculator will show fair odds for each double chance market.
+        </div>
+      </div>
+
+      <label class="checkbox-line">
+        <input id="opt_top_results" type="checkbox" />
+        Most probable results (top scorelines)
+      </label>
+
+      <div id="top_results_box" class="row" style="margin-top:10px; display:none;">
+        <div>
+          <label>How many scorelines?</label>
+          <input id="top_n" type="number" step="1" min="1" max="50" value="10" />
+          <div class="muted">Shows probability + fair odds for each scoreline.</div>
+        </div>
+      </div>
+
+      <label class="checkbox-line">
+        <input id="opt_btts" type="checkbox" />
+        Both teams to score (BTTS) fair odds (Yes/No)
+      </label>
+
+      <div style="margin-top:16px;">
+        <button id="run">Run calculation</button>
+        <span id="status" class="muted" style="margin-left:10px;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Output</h2>
+      <pre id="out">Loading Python runtime…</pre>
+    </div>
+
+    <script type="module">
+      import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.mjs";
+
+      const out = document.getElementById("out");
+      const status = document.getElementById("status");
+      const runBtn = document.getElementById("run");
+
+      const hasOddsEl = document.getElementById("has_odds");
+      const oddsBox = document.getElementById("odds_box");
+
+      const optDoubleChanceEl = document.getElementById("opt_double_chance");
+      const dcOddsBox = document.getElementById("double_chance_odds_box");
+
+      const optTopResultsEl = document.getElementById("opt_top_results");
+      const topResultsBox = document.getElementById("top_results_box");
+
+      const optBTTSel = document.getElementById("opt_btts");
+
+      function getNumber(id) {
+        const raw = document.getElementById(id).value;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) throw new Error(`Invalid number in field: ${id}`);
+        return n;
+      }
+
+      function getOptionalNumber(id) {
+        const raw = document.getElementById(id).value.trim();
+        if (raw === "") return null;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) throw new Error(`Invalid number in field: ${id}`);
+        return n;
+      }
+
+      function pct(prob) {
+        return (prob * 100).toFixed(2) + "%";
+      }
+
+      function evPct(ev) {
+        const s = ev.toFixed(2) + "%";
+        return ev > 0 ? "+" + s : s;
+      }
+
+      function clearExpectedValuesOnly() {
+        const ids = ["home_xG", "home_xGA", "away_xG", "away_xGA"];
+        for (const id of ids) {
+          const el = document.getElementById(id);
+          if (el) el.value = "";
+        }
+      }
+
+      function ensureMaxGoalsIs100() {
+        const el = document.getElementById("max_goals");
+        if (el) el.value = "100";
+      }
+
+      // Reset all odds boxes after each run (1X2 + double chance)
+      function resetOddsBoxes() {
+        const ids = ["home_odds", "draw_odds", "away_odds", "odds_1x", "odds_12", "odds_x2"];
+        for (const id of ids) {
+          const el = document.getElementById(id);
+          if (el) el.value = "";
+        }
+      }
+
+      function refreshVisibility() {
+        oddsBox.style.display = hasOddsEl.checked ? "flex" : "none";
+        dcOddsBox.style.display = optDoubleChanceEl.checked ? "flex" : "none";
+        topResultsBox.style.display = optTopResultsEl.checked ? "flex" : "none";
+      }
+
+      hasOddsEl.addEventListener("change", refreshVisibility);
+      optDoubleChanceEl.addEventListener("change", refreshVisibility);
+      optTopResultsEl.addEventListener("change", refreshVisibility);
+
+      const PY_CODE = `
+import math
+import json
+
+def factorial(n: int) -> int:
+    r = 1
+    for k in range(2, n+1):
+        r *= k
+    return r
+
+def poisson_pmf(lmbda: float, k: int) -> float:
+    return (math.e ** (-lmbda)) * (lmbda ** k) / factorial(k)
+
+def fair_odds(prob: float) -> float:
+    if prob <= 0:
+        return float("inf")
+    return 1.0 / prob
+
+def ev_percent(odds: float, prob: float) -> float:
+    return ((odds * prob) - 1.0) * 100.0
+
+def calc(home_xG, home_xGA, away_xG, away_xGA, max_goals: int,
+         has_odds: bool, home_odds=None, draw_odds=None, away_odds=None,
+         do_double_chance: bool=False,
+         odds_1x=None, odds_12=None, odds_x2=None,
+         do_top_results: bool=False, top_n: int=10,
+         do_btts: bool=False):
+
+    hlambda = (home_xG + away_xGA) / 2.0
+    alambda = (home_xGA + away_xG) / 2.0
+
+    home_goal = [poisson_pmf(hlambda, k) for k in range(max_goals)]
+    away_goal = [poisson_pmf(alambda, k) for k in range(max_goals)]
+
+    home_win = 0.0
+    draw = 0.0
+    away_win = 0.0
+
+    matrix = []
+    for h in range(max_goals):
+        row = []
+        for a in range(max_goals):
+            p = home_goal[h] * away_goal[a]
+            row.append(p)
+            if h > a:
+                home_win += p
+            elif h == a:
+                draw += p
+            else:
+                away_win += p
+        matrix.append(row)
+
+    result = {
+        "hlambda": hlambda,
+        "alambda": alambda,
+        "home_win": home_win,
+        "draw": draw,
+        "away_win": away_win,
+        "sum_probs": home_win + draw + away_win,
+    }
+
+    # 1X2 EV / fair odds
+    if has_odds:
+        result["home_ev"] = ev_percent(home_odds, home_win)
+        result["draw_ev"] = ev_percent(draw_odds, draw)
+        result["away_ev"] = ev_percent(away_odds, away_win)
+    else:
+        result["home_fair"] = fair_odds(home_win)
+        result["draw_fair"] = fair_odds(draw)
+        result["away_fair"] = fair_odds(away_win)
+
+    # Double chance: always include fair odds, EV only if odds provided
+    if do_double_chance:
+        p_1x = home_win + draw
+        p_12 = home_win + away_win
+        p_x2 = draw + away_win
+
+        dc = {
+            "p_1x": p_1x, "p_12": p_12, "p_x2": p_x2,
+            "fair_1x": fair_odds(p_1x),
+            "fair_12": fair_odds(p_12),
+            "fair_x2": fair_odds(p_x2),
+        }
+
+        if odds_1x is not None:
+            dc["ev_1x"] = ev_percent(odds_1x, p_1x)
+        if odds_12 is not None:
+            dc["ev_12"] = ev_percent(odds_12, p_12)
+        if odds_x2 is not None:
+            dc["ev_x2"] = ev_percent(odds_x2, p_x2)
+
+        result["double_chance"] = dc
+
+    # Top scorelines
+    if do_top_results:
+        all_scores = []
+        for h in range(max_goals):
+            for a in range(max_goals):
+                p = matrix[h][a]
+                all_scores.append((p, h, a))
+
+        all_scores.sort(reverse=True, key=lambda x: x[0])
+        top_n = max(1, min(int(top_n), 50))
+        top = all_scores[:top_n]
+
+        top_list = []
+        for p, h, a in top:
+            top_list.append({
+                "h": h,
+                "a": a,
+                "p": p,
+                "fair": fair_odds(p)
+            })
+
+        result["top_results"] = {"top_n": top_n, "items": top_list}
+
+    # BTTS Yes/No
+    if do_btts:
+        p_home0 = home_goal[0]
+        p_away0 = away_goal[0]
+
+        # P(BTTS Yes) = 1 - P(home=0) - P(away=0) + P(home=0 AND away=0)
+        p_btts_yes = 1.0 - p_home0 - p_away0 + (p_home0 * p_away0)
+        p_btts_no = 1.0 - p_btts_yes
+
+        result["btts_yes_p"] = p_btts_yes
+        result["btts_yes_fair"] = fair_odds(p_btts_yes)
+        result["btts_no_p"] = p_btts_no
+        result["btts_no_fair"] = fair_odds(p_btts_no)
+
+    return json.dumps(result)
+`;
+
+      let pyodide;
+
+      async function init() {
+        status.textContent = "Loading Pyodide…";
+        runBtn.disabled = true;
+
+        pyodide = await loadPyodide();
+        pyodide.runPython(PY_CODE);
+
+        ensureMaxGoalsIs100();
+        refreshVisibility();
+
+        out.textContent = "Ready. Fill the inputs and click “Run calculation”.";
+        status.textContent = "";
+        runBtn.disabled = false;
+      }
+
+      runBtn.addEventListener("click", () => {
+        try {
+          status.textContent = "Running…";
+          out.textContent = "";
+
+          const home_xG = getNumber("home_xG");
+          const home_xGA = getNumber("home_xGA");
+          const away_xG = getNumber("away_xG");
+          const away_xGA = getNumber("away_xGA");
+
+          const maxGoals = Math.trunc(getNumber("max_goals"));
+          if (maxGoals < 5 || maxGoals > 200) {
+            throw new Error("Max goals must be between 5 and 200.");
+          }
+
+          const hasOdds = hasOddsEl.checked;
+          const homeOdds = hasOdds ? getNumber("home_odds") : 0;
+          const drawOdds = hasOdds ? getNumber("draw_odds") : 0;
+          const awayOdds = hasOdds ? getNumber("away_odds") : 0;
+
+          const doDoubleChance = optDoubleChanceEl.checked;
+          const odds1x = doDoubleChance ? getOptionalNumber("odds_1x") : null;
+          const odds12 = doDoubleChance ? getOptionalNumber("odds_12") : null;
+          const oddsx2 = doDoubleChance ? getOptionalNumber("odds_x2") : null;
+
+          const doTopResults = optTopResultsEl.checked;
+          const topN = doTopResults ? Math.trunc(getNumber("top_n")) : 10;
+
+          const doBTTS = optBTTSel.checked;
+
+          pyodide.globals.set("home_xG", home_xG);
+          pyodide.globals.set("home_xGA", home_xGA);
+          pyodide.globals.set("away_xG", away_xG);
+          pyodide.globals.set("away_xGA", away_xGA);
+          pyodide.globals.set("max_goals", maxGoals);
+
+          pyodide.globals.set("has_odds", hasOdds);
+          pyodide.globals.set("home_odds", homeOdds);
+          pyodide.globals.set("draw_odds", drawOdds);
+          pyodide.globals.set("away_odds", awayOdds);
+
+          pyodide.globals.set("do_double_chance", doDoubleChance);
+          pyodide.globals.set("odds_1x", odds1x);
+          pyodide.globals.set("odds_12", odds12);
+          pyodide.globals.set("odds_x2", oddsx2);
+
+          pyodide.globals.set("do_top_results", doTopResults);
+          pyodide.globals.set("top_n", topN);
+
+          pyodide.globals.set("do_btts", doBTTS);
+
+          const resJson = pyodide.runPython(`
+calc(home_xG, home_xGA, away_xG, away_xGA, max_goals,
+     has_odds, home_odds, draw_odds, away_odds,
+     do_double_chance, odds_1x, odds_12, odds_x2,
+     do_top_results, top_n,
+     do_btts)
+          `);
+
+          const res = JSON.parse(resJson);
+
+          const lines = [];
+          lines.push("Lambdas:");
+          lines.push("  Home λ: " + Number(res.hlambda).toFixed(4));
+          lines.push("  Away λ: " + Number(res.alambda).toFixed(4));
+          lines.push("");
+          lines.push("Match outcome probabilities (1X2):");
+          lines.push("  Home win (1): " + pct(Number(res.home_win)));
+          lines.push("  Draw (X):     " + pct(Number(res.draw)));
+          lines.push("  Away win (2): " + pct(Number(res.away_win)));
+          lines.push("  Sum:          " + pct(Number(res.sum_probs)) + " (≈100% within truncation)");
+          lines.push("");
+
+          if (hasOdds) {
+            lines.push("Expected Value (ROI per bet) for 1X2:");
+            lines.push("  Home win EV: " + evPct(Number(res.home_ev)));
+            lines.push("  Draw EV:     " + evPct(Number(res.draw_ev)));
+            lines.push("  Away win EV: " + evPct(Number(res.away_ev)));
+          } else {
+            lines.push("Fair odds (EV = 0) for 1X2:");
+            lines.push("  Home win: " + Number(res.home_fair).toFixed(2));
+            lines.push("  Draw:     " + Number(res.draw_fair).toFixed(2));
+            lines.push("  Away win: " + Number(res.away_fair).toFixed(2));
+          }
+
+          if (res.double_chance) {
+            const dc = res.double_chance;
+            lines.push("");
+            lines.push("Double chance (fair odds always shown; EV only if odds entered):");
+
+            lines.push(
+              "  1X | P: " + pct(Number(dc.p_1x)) +
+              " | fair: " + Number(dc.fair_1x).toFixed(2) +
+              (dc.ev_1x !== undefined ? (" | EV: " + evPct(Number(dc.ev_1x))) : "")
+            );
+
+            lines.push(
+              "  12 | P: " + pct(Number(dc.p_12)) +
+              " | fair: " + Number(dc.fair_12).toFixed(2) +
+              (dc.ev_12 !== undefined ? (" | EV: " + evPct(Number(dc.ev_12))) : "")
+            );
+
+            lines.push(
+              "  X2 | P: " + pct(Number(dc.p_x2)) +
+              " | fair: " + Number(dc.fair_x2).toFixed(2) +
+              (dc.ev_x2 !== undefined ? (" | EV: " + evPct(Number(dc.ev_x2))) : "")
+            );
+          }
+
+          if (res.top_results && res.top_results.items) {
+            lines.push("");
+            lines.push("Most probable results (top " + Number(res.top_results.top_n) + "):");
+            for (const it of res.top_results.items) {
+              const score = `${it.h}-${it.a}`;
+              lines.push("  " + score + " | P: " + pct(Number(it.p)) + " | fair: " + Number(it.fair).toFixed(2));
+            }
+          }
+
+          if (res.btts_yes_p !== undefined) {
+            lines.push("");
+            lines.push("Both Teams To Score (BTTS) fair odds:");
+            lines.push("  BTTS Yes | P: " + pct(Number(res.btts_yes_p)) + " | fair: " + Number(res.btts_yes_fair).toFixed(2));
+            lines.push("  BTTS No  | P: " + pct(Number(res.btts_no_p)) + " | fair: " + Number(res.btts_no_fair).toFixed(2));
+          }
+
+          out.textContent = lines.join("\n");
+          status.textContent = "Done.";
+
+          // Required behavior after each run:
+          // - Clear only expected values
+          // - Reset max_goals back to 100 every time
+          // - Reset odds boxes
+          clearExpectedValuesOnly();
+          ensureMaxGoalsIs100();
+          resetOddsBoxes();
+
+        } catch (e) {
+          out.textContent = "Error:\n" + (e?.stack || e?.message || String(e));
+          status.textContent = "";
+        }
+      });
+
+      init();
+    </script>
+  </body>
+</html>
+```
